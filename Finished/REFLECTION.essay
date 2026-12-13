@@ -1,0 +1,24 @@
+Q1
+
+What trade-offs does your scheduler make between throughput and fairness?
+My scheduler prioritizes throughput while maintaining bounded resource usage, rather than strict fairness.
+
+It admits as many jobs as possible within the worker and memory limits, keeping workers busy. However, it processes jobs in submission order, so a large job at the front can block smaller jobs behind it, causing head-of-line blocking.
+
+To improve fairness, I could introduce size-aware scheduling or aging, where jobs that have waited longer gradually receive higher priority. The trade-off is that these policies add complexity and may reduce overall throughput.
+
+
+Q2
+
+How would you distribute a million-image batch while preserving idempotency and deterministic result ordering?
+I’d assign every image a stable job ID and input index, then divide the batch into deterministic chunks. Each chunk would be processed independently by workers, with results stored using the job ID as an idempotency key.
+
+If a worker crashes, I can safely retry the chunk because completed results are checked before processing again. To preserve deterministic ordering, I’d store each result with its original input index and sort or merge by that index when producing the final output.
+
+I’d also use a durable job store to track pending, running, completed, and failed chunks, so the system can recover after crashes without losing progress.
+Q3
+
+What production memory would you measure beyond the input-byte budget used by this exercise?
+My exercise limits the total input bytes of active jobs, but that doesn't represent actual memory usage. In production, I'd also monitor worker RSS, decoded image size, transformation intermediates, output buffers, queued jobs, and memory used by the parent process.
+
+I'd track peak memory per worker and across the whole pipeline, along with memory growth over time. This helps detect memory spikes, leaks, and workloads where compressed images expand significantly during processing.

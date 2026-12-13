@@ -1,0 +1,9 @@
+Q1
+
+What trade-offs does your scheduler make between throughput and fairness?
+Q2
+
+How would you distribute a million-image batch while preserving idempotency and deterministic result ordering?
+Q3
+
+What production memory would you measure beyond the input-byte budget used by this exercise?
