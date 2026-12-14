@@ -64,7 +64,7 @@ class ImagePipeline:
         jobs: Iterable[ImageJob],
         transforms: Sequence[Transform],
     ) -> list[TransformResult]:
-        done: queue.Queue[TransformResult] = queue.Queue()
+        done: queue.Queue[TransformResult | BaseException] = queue.Queue()
         results: dict[int, TransformResult] = {}
         admitted_bytes: dict[int, int] = {}
 
@@ -108,13 +108,11 @@ class ImagePipeline:
                     def on_complete(future, index=index, job=pending):
                         try:
                             result = future.result()
-                        except Exception as exc:
-                            result = TransformResult(
-                                index=index,
-                                image_id=job.image_id,
-                                data=None,
-                                error=f"{type(exc).__name__}: {exc}",
-                            )
+                        except BaseException as exc:
+                            # Preserve BaseException so run() can re-raise it
+                            # in the calling thread instead of hanging on done.get().
+                            done.put(exc)
+                            return
 
                         done.put(result)
 
@@ -124,6 +122,10 @@ class ImagePipeline:
 
                 if current_workers > 0:
                     finished = done.get()
+
+                    if isinstance(finished, BaseException):
+                        # Re-raise the original exception from run().
+                        raise finished
 
                     current_workers -= 1
                     current_memory_bytes -= admitted_bytes.pop(finished.index)
