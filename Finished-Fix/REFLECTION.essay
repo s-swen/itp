@@ -1,24 +1,29 @@
 Q1
 
 What trade-offs does your scheduler make between throughput and fairness?
-My scheduler prioritizes throughput while maintaining bounded resource usage, rather than strict fairness.
 
-It admits as many jobs as possible within the worker and memory limits, keeping workers busy. However, it processes jobs in submission order, so a large job at the front can block smaller jobs behind it, causing head-of-line blocking.
+My scheduler prioritizes throughput while keeping memory usage and concurrency bounded. It admits jobs in input order whenever both limits allow, so workers stay busy without exceeding the resource budget.
 
-To improve fairness, I could introduce size-aware scheduling or aging, where jobs that have waited longer gradually receive higher priority. The trade-off is that these policies add complexity and may reduce overall throughput.
+The trade-off is head-of-line blocking: a large job at the front can prevent smaller jobs behind it from being admitted. However, FIFO also provides a fairness benefit: older jobs are not continually overtaken, so a large job will not starve just because smaller jobs keep arriving.
 
+If the workload needs a different balance, I would expose the scheduling strategy as an explicit policy. FIFO would remain the predictable default, while size-aware scheduling could improve short-job latency, or aging could gradually raise the priority of jobs that have waited longer. Those alternatives add complexity and can reduce throughput or delay large jobs.
 
 Q2
 
 How would you distribute a million-image batch while preserving idempotency and deterministic result ordering?
-I’d assign every image a stable job ID and input index, then divide the batch into deterministic chunks. Each chunk would be processed independently by workers, with results stored using the job ID as an idempotency key.
 
-If a worker crashes, I can safely retry the chunk because completed results are checked before processing again. To preserve deterministic ordering, I’d store each result with its original input index and sort or merge by that index when producing the final output.
+I'd give every image a stable job ID and input index, then split the batch into deterministic chunks. Workers could process those chunks independently, while a durable job store tracks which chunks are pending, running, completed, or failed.
 
-I’d also use a durable job store to track pending, running, completed, and failed chunks, so the system can recover after crashes without losing progress.
+For safe retries, I'd make output writes idempotent using a key based on the job ID and the input version or content hash. A retry would write to the same logical output rather than create a duplicate. Including the input version also prevents an older retry from overwriting a result produced from newer input.
+
+I'd store each result with its original input index and merge results by that index, so completion order does not affect final output order. If a job keeps failing with a permanent error, I'd isolate it in a dead-letter queue for inspection and retry decisions, rather than letting it block the rest of the batch.
+
 Q3
 
 What production memory would you measure beyond the input-byte budget used by this exercise?
-My exercise limits the total input bytes of active jobs, but that doesn't represent actual memory usage. In production, I'd also monitor worker RSS, decoded image size, transformation intermediates, output buffers, queued jobs, and memory used by the parent process.
 
-I'd track peak memory per worker and across the whole pipeline, along with memory growth over time. This helps detect memory spikes, leaks, and workloads where compressed images expand significantly during processing.
+The exercise only budgets the original ImageJob.data bytes for submitted jobs. In production, I'd measure actual resident memory as well, because the input bytes are only one part of the memory cost.
+
+For example, decoding a compressed image can create a much larger pixel buffer. Transformations may also allocate intermediate arrays, temporary copies, and output buffers. I'd measure memory used by native image libraries and codecs too, because those allocations may not appear in Python-level memory measurements.
+
+I'd also account for queued payloads, Python objects, futures, executor overhead, and the parent process. I'd monitor peak and ongoing RSS at both worker and process level, then use those measurements to apply backpressure based on observed memory cost, not just the size of the original input files.
